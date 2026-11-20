@@ -5,6 +5,8 @@ description: >-
   working IPFS address for the document saved on the document as a key/value pair
   which will make it more resilient from outages and removals.
 
+  Looking to upload documents in bulk to IPFS? Use the [IPFS/Filecoin Batch Uploader Add-On](https://www.documentcloud.org/add-ons/MuckRock/documentcloud-filecoin-bulk-addon/) to 
+  upload a large cache of documents to IPFS over time. 
 
   **Warning**: Once you run this Add-On, you cannot remove the document from
   the IPFS and Filecoin networks! This action cannot be undone. 
@@ -17,7 +19,6 @@ description: >-
 type: object
 documents:
   - selected
-  - query
 properties: {}
 categories: 
   - export
