@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 
@@ -14,6 +15,7 @@ from documentcloud.addon import SoftTimeOutAddOn
 from documentcloud.exceptions import APIError
 
 DATA_SET_ID = "1595"
+BATCH_SIZE = 25
 IPNI_LOOKUP = "https://cid.contact/cid/"
 
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -24,68 +26,85 @@ class FilecoinPin(SoftTimeOutAddOn):
     """Add-On to upload files to Filecoin via filecoin-pin"""
 
     def main(self):
-        """Uses the filecoin-pin CLI to upload documents"""
+        """Uses the filecoin-pin CLI to upload documents in batches"""
         self.client.session.headers.update({"User-Agent": "Push to IPFS Add-On"})
 
         # Pass the key to filecoin-pin via token
         env = os.environ.copy()
         env["PRIVATE_KEY"] = os.environ["TOKEN"].strip()
 
-        for i, document in enumerate(self.get_documents()):
-            truncated_title = document.title[:220]
+        self.indexed_cids = {}
+        batch = []
+        for document in self.get_documents():
             existing_cid = document.data.get("cid")
-
             if existing_cid and not document.data.get("ipfsUrl"):
-                # Pinned on a previous run that failed before IPNI confirmed it,
-                # so skip re-pinning and just finish the indexing check to
-                # find its IPFSUrl
-                cid = existing_cid[0]
-                indexed = False
-                print(f"{datetime.now()} - {document.slug} already pinned as {cid}")
-            else:
-                self.set_message(f"Uploading {truncated_title}...")
+                # Pinned on a previous run that failed before IPNI confirmed it
                 print(
-                    f"{datetime.now()} - Uploading {i} {document.slug} size "
-                    f"{len(document.pdf)}"
+                    f"{datetime.now()} - {document.slug} already pinned as "
+                    f"{existing_cid[0]}"
                 )
-                filename = f"{document.slug}.pdf"
-                with open(filename, "wb") as pdf:
+                self.finish_document(document, existing_cid[0])
+                continue
+            batch.append(document)
+            if len(batch) == BATCH_SIZE:
+                self.pin_batch(batch, env)
+                batch = []
+        if batch:
+            self.pin_batch(batch, env)
+
+    def ipfs_filename(self, document):
+        """File name for a document inside a batch folder"""
+        return f"{document.id}-{document.slug}.pdf"
+
+    def pin_batch(self, documents, env):
+        """Writes a batch of PDFs to a folder, pins the folder, and tags each document"""
+        self.set_message(f"Uploading batch of {len(documents)} documents...")
+        print(f"{datetime.now()} - Uploading batch of {len(documents)} documents")
+        with tempfile.TemporaryDirectory() as folder:
+            for document in documents:
+                path = os.path.join(folder, self.ipfs_filename(document))
+                print(f"{datetime.now()} - Writing {path} size {len(document.pdf)}")
+                with open(path, "wb") as pdf:
                     pdf.write(document.pdf)
+            cid, indexed = self.pin_file(folder, env)
 
-                try:
-                    cid, indexed = self.pin_file(filename, env)
-                finally:
-                    os.remove(filename)
+        if indexed:
+            print(f"{datetime.now()} - filecoin-pin confirmed {cid} is indexed")
+            self.indexed_cids[cid] = True
 
-                # The CID is final as soon as add succeeds, so tag it.
-                self.tag_document(document, "cid", [cid])
-
-            if indexed:
-                print(f"{datetime.now()} - filecoin-pin confirmed {cid} is indexed")
-            else:
-                # The CLI didn't see IPNI records yet
-                # or this is a document from a previous run that failed but 
-                # cid was correctly set, so poll cid.contact ourselves
-                indexed = self.is_indexed(cid)
-
-            # If after polling again it still isn't indexed, we should raise because this may point
-            # to deeper network issues.
-            if not indexed:
-                self.set_message(
-                    f"Error: {truncated_title} was pinned but is not yet "
-                    "retrievable over IPFS. Try again later."
-                )
-                raise ValueError(f"{cid} not found in IPNI after polling")
-            # Both documents that were indexed immediately
-            # and which the poller later found to be indexed get tagged with their ipfsUrl
+        # The CID is final as soon as add succeeds, so tag it before checking IPNI
+        for document in documents:
+            self.tag_document(document, "cid", [cid])
             self.tag_document(
-                document, "ipfsUrl", [f"https://{cid}.ipfs.dweb.link"]
+                document, "ipfsFilename", [self.ipfs_filename(document)]
             )
 
-    def pin_file(self, filename, env):
+        for document in documents:
+            self.finish_document(document, cid)
+
+    def finish_document(self, document, cid):
+        """Confirms the CID is in IPNI and tags the document's ipfsUrl"""
+        if cid not in self.indexed_cids:
+            self.indexed_cids[cid] = self.is_indexed(cid)
+        if not self.indexed_cids[cid]:
+            self.set_message(
+                f"Error: {cid} was pinned but is not yet retrievable over IPFS. "
+                "Try again later."
+            )
+            raise ValueError(f"{cid} not found in IPNI after polling")
+
+        filename = document.data.get("ipfsFilename")
+        if filename:
+            url = f"https://{cid}.ipfs.dweb.link/{filename[0]}"
+        else:
+            # Single-file upload from before batching
+            url = f"https://{cid}.ipfs.dweb.link"
+        self.tag_document(document, "ipfsUrl", [url])
+
+    def pin_file(self, path, env):
         """Runs filecoin-pin add and returns the root CID and whether IPNI has it"""
         result = subprocess.run(
-            ["filecoin-pin", "add", filename, "--data-set-id", DATA_SET_ID],
+            ["filecoin-pin", "add", path, "--data-set-id", DATA_SET_ID],
             capture_output=True,
             env=env,
             check=False,
@@ -127,9 +146,8 @@ class FilecoinPin(SoftTimeOutAddOn):
             retries += 1
             if retries < max_retries:
                 time.sleep(min(retry_delay * 2 ** (retries - 1), max_delay))
-        else:
-            print(f"{cid} not indexed after {max_retries} attempts.")
-            return False
+        print(f"{cid} not indexed after {max_retries} attempts.")
+        return False
 
     def tag_document(self, document, key, values, max_retries=5, retry_delay=60):
         """Tag the document with a data key, replacing existing values, retrying on API errors."""
@@ -163,5 +181,4 @@ class FilecoinPin(SoftTimeOutAddOn):
 
 
 if __name__ == "__main__":
-    pass
-    # FilecoinPin().main()
+    FilecoinPin().main()
