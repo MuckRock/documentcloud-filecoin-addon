@@ -15,7 +15,7 @@ from documentcloud.addon import SoftTimeOutAddOn
 from documentcloud.exceptions import APIError
 
 DATA_SET_ID = "1595"
-BATCH_SIZE = 25
+BATCH_SIZE = 50
 IPNI_LOOKUP = "https://cid.contact/cid/"
 
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
