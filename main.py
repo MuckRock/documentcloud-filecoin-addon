@@ -15,6 +15,7 @@ from documentcloud.addon import SoftTimeOutAddOn
 from documentcloud.exceptions import APIError
 
 DATA_SET_ID = "1595"
+PROVIDER_ID = 53
 BATCH_SIZE = 50
 IPNI_LOOKUP = "https://cid.contact/cid/"
 
@@ -104,7 +105,7 @@ class FilecoinPin(SoftTimeOutAddOn):
     def pin_file(self, path, env):
         """Runs filecoin-pin add and returns the root CID and whether IPNI has it"""
         result = subprocess.run(
-            ["filecoin-pin", "add", path, "--data-set-id", DATA_SET_ID],
+            ["filecoin-pin", "add", path, "--provider-id", PROVIDER_ID],
             capture_output=True,
             env=env,
             check=False,
