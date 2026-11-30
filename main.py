@@ -15,7 +15,7 @@ from documentcloud.addon import SoftTimeOutAddOn
 from documentcloud.exceptions import APIError
 
 DATA_SET_ID = "1595"
-PROVIDER_ID = 53
+PROVIDER_ID = "53"
 BATCH_SIZE = 50
 IPNI_LOOKUP = "https://cid.contact/cid/"
 
